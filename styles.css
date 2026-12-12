@@ -184,3 +184,14 @@ button.ok{background:var(--going)!important;border-color:var(--going)!important;
 .catgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin-top:8px}
 .catgrid label{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:.92rem;border:1px solid var(--line);border-radius:10px;padding:6px 8px;margin:0}
 .catgrid input{width:auto}
+
+/* ---- inline forms: the button keeps its label on one line (e.g. "Send" next to a reply box on phones) ---- */
+form.row>input,.row>input+button{min-width:0}
+form.row>button,.row>input+button{flex:none;white-space:nowrap}
+
+/* ---- repeating tasks ---- */
+.prefrow.toggle{border-top:0;padding:4px 0}
+.repbox{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg)}
+.task.series{border-left-color:var(--accent);border-left-style:dashed}
+/* status pills never break mid-word ("Med / ium") */
+.pill{white-space:nowrap;overflow-wrap:normal;flex:none}

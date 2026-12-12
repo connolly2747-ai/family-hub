@@ -255,6 +255,51 @@ const lacks = (s, sub, m) => { if (s.includes(sub)) throw new Error(`${m || "une
     const hit = await p.evaluate(({ x, y }) => document.elementFromPoint(x, y).closest("button")?.className, { x: bx.x + bx.width / 2, y: bx.y + bx.height / 2 }); has(hit || "", "bell"); await p.click("button.bell"); has(await txt(p, "header"), "Notifications"); });
   await t("M nav", "settings reachable from the inbox", async (B) => { const { p } = await B(); await p.click("button.bell"); await p.click(".main [data-v=settings]"); has(await txt(p, "header"), "Notification settings"); });
 
+  /* ---- repeating tasks, shared completion, cat feeding split, send button ---- */
+  await t("R repeat", "mom sets a repeating shared task; today's copy appears for each person, never twice", async (B) => {
+    const { p, errs } = await B({ who: "mom" }); await nav(p, "tasks"); await p.click("[data-a=tasknew]");
+    await p.fill("#tf_title", "Bring in mail and packages"); for (const w of ["kevin", "clara", "liam"]) await p.click(`#tf_who [data-id=${w}]`);
+    await p.check("#tf_rep"); if (!(await p.isHidden("#tf_duebox"))) throw new Error("deadline should hide when repeating");
+    await p.click("[data-a=tfdays][data-v=all]"); await p.fill("#tf_time", "00:00"); await p.check("#tf_shared");
+    await p.click("#taskForm button[type=submit]"); await p.waitForSelector("dialog[open]", { state: "detached", timeout: 3000 });
+    await p.click("[data-a=taskstab][data-v=assigned]"); const m = await txt(p);
+    has(m, "Repeating"); has(m, "every day at"); has(m, "Due today"); // today's copy
+    eq((await p.$$eval(".card.task:not(.series)", (e) => e.filter((x) => x.innerText.includes("Bring in mail")).length)), 1, "one copy for today");
+    await p.reload(); await p.fill("#code", "demo").catch(() => {}); // re-boot runs the spawner again
+    const n = await p.evaluate(() => JSON.parse(localStorage.getItem("familyhub.demo.v1")).tasks.filter((t) => t.parent_id).length); eq(n, 1, "spawner is idempotent");
+    await as(p, "kevin"); await nav(p, "tasks"); const k = await txt(p); has(k, "🔁 Bring in mail"); has(k, "Any one of you");
+    await p.click('[data-a=taskdone][data-m=kevin]'); await as(p, "clara"); await nav(p, "tasks"); const c = await txt(p);
+    has(c, "done by Kevin"); // now listed under Done
+    const home = await (async () => { await nav(p, "home"); return txt(p); })(); lacks(home, "Bring in mail", "finished shared task leaves Clara's home");
+    if (errs.length) throw new Error(errs.join("; ")); });
+  await t("R repeat", "series can be paused, edited and stopped by whoever set it", async (B) => {
+    const { p, errs } = await B({ who: "mom" }); await nav(p, "tasks"); await p.click("[data-a=tasknew]");
+    await p.fill("#tf_title", "Water plants"); await p.click("#tf_who [data-id=anna]"); await p.check("#tf_rep");
+    for (const d of await p.$$eval("#tf_days .chip.on", (e) => e.map((x) => x.dataset.id))) await p.click(`#tf_days [data-id="${d}"]`);
+    await p.click("#taskForm button[type=submit]"); has(await p.innerText("#tf_err"), "at least one day");
+    await p.click("[data-a=tfdays][data-v=we]"); await p.fill("#tf_time", "23:59"); await p.click("#taskForm button[type=submit]"); await p.waitForSelector("dialog[open]", { state: "detached", timeout: 3000 });
+    await p.click("[data-a=taskstab][data-v=assigned]"); has(await txt(p), "weekends at");
+    await p.click(".series [data-a=seriespause]"); has(await txt(p), "paused"); await p.click(".series [data-a=seriespause]");
+    await p.click(".series [data-a=taskedit]"); if (!(await p.isChecked("#tf_rep"))) throw new Error("edit keeps repeat on"); await p.click("[data-a=tfdays][data-v=wk]"); await p.click("#taskForm button[type=submit]");
+    await p.waitForSelector("dialog[open]", { state: "detached", timeout: 3000 }); has(await txt(p), "weekdays at");
+    await p.click(".series [data-a=seriesstop]"); lacks(await txt(p), "Water plants"); if (errs.length) throw new Error(errs.join("; ")); });
+  await t("R cats", "feeding the catio cats doesn't mark the outdoor cats fed", async (B) => {
+    const { p, errs } = await B({ who: "clara" }); await nav(p, "home");
+    await addEvent(p, { title: "Feed the cats (AM)", cat: "chore", rec: "daily", date: dk(new Date()), time: "07:00", rotation: ["clara"] });
+    await nav(p, "home"); await p.click('[data-a=catfeed][data-slot=AM][data-grp=indoor]'); await p.waitForTimeout(200);
+    const cells = await p.$$eval(".fslot >> nth=0", () => 0).catch(() => 0);
+    const am = await p.evaluate(() => [...document.querySelectorAll(".fslot")][0].innerText.replace(/\s+/g, " "));
+    has(am, "Catio cats ✓ fed by Clara"); has(am, "Outdoor cats not"); lacks(am, "Outdoor cats ✓"); has(await p.innerText("#toast"), "Outdoor cats still need feeding");
+    await as(p, "mom"); await p.click('[data-a=catfeed][data-slot=AM][data-grp=outdoor]'); await p.waitForTimeout(200);
+    has(await p.innerText("#toast"), "Everyone's fed");
+    const done = await p.evaluate(() => JSON.parse(localStorage.getItem("familyhub.demo.v1")).done.length); eq(done, 1, "schedule checked off once both are fed");
+    if (errs.length) throw new Error(errs.join("; ")); });
+  await t("R send", "reply Send button stays on one line on an iPhone", async (B) => {
+    const { p } = await B({ vp: { width: 402, height: 812 } }); await addEvent(p, { title: "Family dinner", cat: "meal", date: dk(addD(1)), time: "18:00" });
+    await nav(p, "calendar"); await p.click(`[data-a=day][data-k="${dk(addD(1))}"]`); await p.click('#daylist [data-a=open]:has-text("Family dinner")');
+    const b = await p.locator("#replyForm button").boundingBox(); if (b.height > 44) throw new Error("Send wrapped: height " + b.height);
+    const fits = await p.evaluate(() => { const f = document.getElementById("replyForm"); return f.scrollWidth <= f.clientWidth + 1; }); if (!fits) throw new Error("reply row overflows"); });
+
   await browser.close();
   const fails = results.filter((r) => !r.ok), groups = {};
   for (const r of results) { groups[r.group] = groups[r.group] || { ok: 0, bad: 0 }; groups[r.group][r.ok ? "ok" : "bad"]++; }

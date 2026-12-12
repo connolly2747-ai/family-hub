@@ -83,8 +83,10 @@ async function supabaseBackend() {
     async saveCat(c) { must(await sb.from("cats").upsert(c)); },
     async deleteCat(id) { must(await sb.from("cats").delete().eq("id", id)); },
     async createTask(task, assignees) { // one transaction: the task and its assignees are saved together or not at all
-      must(await sb.rpc("create_task", { p_id: task.id || uuid(), p_title: task.title, p_details: task.details || "", p_assigned_by: task.assigned_by, p_priority: task.priority || "medium", p_due_date: task.due_date || null, p_assignees: assignees }));
+      must(await sb.rpc("create_task", { p_id: task.id || uuid(), p_title: task.title, p_details: task.details || "", p_assigned_by: task.assigned_by, p_priority: task.priority || "medium", p_due_date: task.due_date || null, p_assignees: assignees,
+        p_repeat_days: task.repeat_days || null, p_repeat_time: task.repeat_time || null, p_repeat_until: task.repeat_until || null, p_shared: !!task.shared }));
     },
+    async spawnRepeating() { must(await sb.rpc("spawn_repeating_tasks")); }, // creates today's copies of repeating tasks that are due (idempotent)
     async savePrefs(p) { must(await sb.from("notification_prefs").upsert({ ...p, updated_at: new Date().toISOString() })); },
     async updateTask(id, fields) { must(await sb.from("tasks").update(fields).eq("id", id)); },
     async deleteTask(id) { must(await sb.from("tasks").delete().eq("id", id)); },
@@ -152,7 +154,23 @@ function demoBackend() {
     async createTask(task, assignees) { if (!assignees || !assignees.length) throw new Error("A task needs at least one person assigned"); if (task.id && db.tasks.some((x) => x.id === task.id)) return; const id = task.id || uuid(); db.tasks.unshift({ created_at: new Date().toISOString(), ...task, id }); assignees.forEach((m) => db.taskAssignees.push({ task_id: id, member_id: m, status: "assigned", seen_at: null, done_at: null, due_override: null, ext_status: null, ext_date: null, ext_note: null })); save(); },
     async updateTask(id, fields) { const t = db.tasks.find((x) => x.id === id); if (t) Object.assign(t, fields); save(); },
     async deleteTask(id) { db.tasks = db.tasks.filter((x) => x.id !== id); db.taskAssignees = db.taskAssignees.filter((x) => x.task_id !== id); save(); },
-    async setTaskStatus(task_id, member_id, status) { const a = db.taskAssignees.find((x) => x.task_id === task_id && x.member_id === member_id); if (!a) return; a.status = status; if (status === "seen") a.seen_at = new Date().toISOString(); a.done_at = status === "done" ? new Date().toISOString() : null; save(); },
+    async setTaskStatus(task_id, member_id, status) { const a = db.taskAssignees.find((x) => x.task_id === task_id && x.member_id === member_id); if (!a) return; const was = a.status; a.status = status; if (status === "seen") a.seen_at = new Date().toISOString(); a.done_at = status === "done" ? new Date().toISOString() : null; a.done_by = null;
+      const t = db.tasks.find((x) => x.id === task_id); // shared tasks: one person finishing finishes it for everyone (mirrors the database trigger)
+      if (t && t.shared && was !== status) for (const o of db.taskAssignees.filter((x) => x.task_id === task_id && x.member_id !== member_id)) {
+        if (status === "done" && o.status !== "done") Object.assign(o, { status: "done", done_at: a.done_at, done_by: member_id });
+        else if (was === "done" && o.status === "done" && o.done_by === member_id) Object.assign(o, { status: "seen", done_at: null, done_by: null });
+      }
+      save(); },
+    async spawnRepeating() { // same rules as public.spawn_repeating_tasks()
+      const now = new Date(), d = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`, hm = now.toTimeString().slice(0, 5); let n = 0;
+      for (const s of db.tasks.filter((t) => t.repeat_days && t.repeat_days.length && !t.parent_id && !t.paused)) {
+        if (!s.repeat_days.includes(now.getDay()) || (s.repeat_time || "08:00").slice(0, 5) > hm || (s.repeat_until && d > s.repeat_until)) continue;
+        if (db.tasks.some((t) => t.parent_id === s.id && t.due_date === d)) continue;
+        const who = db.taskAssignees.filter((a) => a.task_id === s.id).map((a) => a.member_id); if (!who.length) continue;
+        const id = uuid(); db.tasks.unshift({ id, title: s.title, details: s.details, assigned_by: s.assigned_by, priority: s.priority, due_date: d, parent_id: s.id, shared: !!s.shared, created_at: now.toISOString() });
+        who.forEach((m) => db.taskAssignees.push({ task_id: id, member_id: m, status: "assigned", seen_at: null, done_at: null, due_override: null, ext_status: null, ext_date: null, ext_note: null })); n++;
+      }
+      if (n) save(); },
     async requestExtension(task_id, member_id, ext_date, ext_note) { const a = db.taskAssignees.find((x) => x.task_id === task_id && x.member_id === member_id); if (a) Object.assign(a, { ext_status: "pending", ext_date, ext_note: ext_note || null }); save(); },
     async decideExtension(task_id, member_id, approve, ext_date) { const a = db.taskAssignees.find((x) => x.task_id === task_id && x.member_id === member_id); if (a) { if (approve) { a.ext_status = "approved"; a.due_override = ext_date; } else a.ext_status = "declined"; } save(); },
     async addTicket(t) { db.tickets.unshift({ id: uuid(), status: "new", created_at: new Date().toISOString(), ...t }); save(); },

@@ -340,7 +340,7 @@ function needsCoverHtml() {
 
 /* ---------------- groceries ---------------- */
 const AISLES = [["Produce", /apple|banana|lettuce|spinach|tomato|onion|potato|carrot|pepper|cucumber|avocado|lemon|lime|berr|grape|fruit|veg|garlic|broccoli|celery|mushroom|salad|herb|cilantro|orange|peach|melon|corn|zucchini|kale|pear|mango/],
-  ["Dairy & eggs", /milk|cheese|butter|yogurt|cream|egg|creamer/], ["Meat & fish", /chicken|beef|pork|steak|bacon|sausage|turkey|ham\b|fish|salmon|shrimp|tuna|meat|burger/],
+  ["Dairy & eggs", /milk|cheese|cheddar|mozzarella|parmesan|swiss|feta|butter|yogurt|cream|egg|creamer/], ["Meat & fish", /chicken|beef|pork|steak|bacon|sausage|turkey|ham\b|fish|salmon|shrimp|tuna|meat|burger/],
   ["Bakery", /bread|bagel|roll|bun|tortilla|muffin|cake|donut|pastry/], ["Frozen", /frozen|pizza|fries|waffle/], ["Drinks", /water|soda|juice|coffee|tea\b|beer|wine|seltzer|gatorade|lemonade/],
   ["Pantry", /rice|pasta|cereal|flour|sugar|oil|sauce|soup|bean|chip|snack|cracker|jelly|honey|spice|salt|oat|granola|cookie|nut|candy|mayo|ketchup|mustard/],
   ["Household", /paper|towel|tissue|soap|detergent|shampoo|toothpaste|trash|bag|foil|wrap|sponge|cleaner|battery|bulb|diaper|wipes/]];
@@ -437,37 +437,54 @@ function taskSort(a, b, who) {
   return PRIO[a.priority].rank - PRIO[b.priority].rank || (effDue(a, aa) || "9999").localeCompare(effDue(b, bb) || "9999") || new Date(b.created_at) - new Date(a.created_at);
 }
 const taskOpen = (t) => asgOf(t).some((a) => a.status !== "done");
+/* Repeating tasks: a "series" row holds the schedule; each due day the server copies it into an ordinary task (parent_id = series). */
+const isSeries = (t) => !!(t.repeat_days && t.repeat_days.length && !t.parent_id);
+const todos = () => data.tasks.filter((t) => !isSeries(t));
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function daysText(days) {
+  const d = [...new Set(days || [])].sort();
+  if (d.length === 7) return "every day";
+  if (d.length === 5 && [1, 2, 3, 4, 5].every((x) => d.includes(x))) return "weekdays";
+  if (d.length === 2 && d.includes(0) && d.includes(6)) return "weekends";
+  return "every " + d.map((x) => DOW[x]).join(", ");
+}
+const timeText = (hms) => { const [h, m] = String(hms || "08:00").split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); };
+const seriesText = (t) => `${daysText(t.repeat_days)} at ${timeText(t.repeat_time)}${t.repeat_until ? " until " + parseKey(t.repeat_until).toLocaleDateString([], { month: "short", day: "numeric" }) : ""}`;
+const seriesEnded = (t) => t.repeat_until && t.repeat_until < todayKey();
 
 function defaultTasksTab() { // land where there's something for you to do
   const pending = data.taskAssignees.some((a) => a.ext_status === "pending" && (data.tasks.find((t) => t.id === a.task_id) || {}).assigned_by === S.me && a.member_id !== S.me);
-  const mineOpen = data.tasks.some((t) => asgOf(t).some((a) => a.member_id === S.me && a.status !== "done"));
-  const assignedOpen = data.tasks.some((t) => t.assigned_by === S.me && taskOpen(t));
+  const mineOpen = todos().some((t) => asgOf(t).some((a) => a.member_id === S.me && a.status !== "done"));
+  const assignedOpen = todos().some((t) => t.assigned_by === S.me && taskOpen(t));
   return pending || (!mineOpen && assignedOpen) ? "assigned" : "mine";
 }
 function homeTasksHtml() {
-  const mine = data.tasks.filter((t) => asgOf(t).some((a) => a.member_id === S.me && a.status !== "done")).sort((a, b) => taskSort(a, b, S.me));
+  const mine = todos().filter((t) => asgOf(t).some((a) => a.member_id === S.me && a.status !== "done")).sort((a, b) => taskSort(a, b, S.me));
   const unseen = mine.filter((t) => asgOf(t).find((a) => a.member_id === S.me).status === "assigned").length;
   const decide = data.taskAssignees.filter((a) => a.ext_status === "pending" && (data.tasks.find((t) => t.id === a.task_id) || {}).assigned_by === S.me && a.member_id !== S.me);
   if (!mine.length && !decide.length) return "";
   const row = (t) => { const a = asgOf(t).find((x) => x.member_id === S.me), due = effDue(t, a);
-    return `<div class="item sm" data-a="nav" data-v="tasks"><div class="bar" style="background:var(--${PRIO[t.priority].cls || "line"})"></div><div class="t"><b>${a.status === "assigned" ? "🆕 " : ""}${esc(t.title)}</b><div class="muted"><span class="${isOverdue(due, false) ? "overdue" : ""}">${dueText(due, false)}</span> · ${PRIO[t.priority].label} · from ${esc(mname(t.assigned_by))}</div></div></div>`; };
+    return `<div class="item sm" data-a="nav" data-v="tasks"><div class="bar" style="background:var(--${PRIO[t.priority].cls || "line"})"></div><div class="t"><b>${a.status === "assigned" ? "🆕 " : ""}${t.parent_id ? "🔁 " : ""}${esc(t.title)}</b><div class="muted"><span class="${isOverdue(due, false) ? "overdue" : ""}">${dueText(due, false)}</span> · ${PRIO[t.priority].label} · from ${esc(mname(t.assigned_by))}</div></div></div>`; };
   return `<div class="card ${unseen || decide.length ? "attn" : ""}" style="margin-bottom:10px"><div class="row spread"><h3>Your tasks${unseen ? ` · ${unseen} new` : ""}</h3><button class="sm" data-a="nav" data-v="tasks">Open</button></div>
     ${decide.length ? `<div class="muted" style="margin:4px 0">${decide.length} deadline ${decide.length === 1 ? "request needs" : "requests need"} your answer</div>` : ""}${mine.slice(0, 3).map(row).join("")}${mine.length > 3 ? `<div class="muted">+${mine.length - 3} more</div>` : ""}</div>`;
 }
 
 function tasksView() {
   const tabs = [["mine", "To me"], ["assigned", "I assigned"], ["all", "Everyone"]];
-  let list = data.tasks.filter((t) => S.tasksTab === "mine" ? asgOf(t).some((a) => a.member_id === S.me) : S.tasksTab === "assigned" ? t.assigned_by === S.me : true);
+  const inTab = (t) => S.tasksTab === "mine" ? asgOf(t).some((a) => a.member_id === S.me) : S.tasksTab === "assigned" ? t.assigned_by === S.me : true;
+  let list = todos().filter(inTab);
+  const series = data.tasks.filter((t) => isSeries(t) && inTab(t));
   const open = list.filter(taskOpen).sort((a, b) => taskSort(a, b, S.tasksTab === "mine" ? S.me : null)), done = list.filter((t) => !taskOpen(t)).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   return `<div class="row spread" style="margin-bottom:10px"><div class="row tabs">${tabs.map(([k, l]) => `<button data-a="taskstab" data-v="${k}" class="${S.tasksTab === k ? "on" : ""}">${l}</button>`).join("")}</div><button class="primary" data-a="tasknew">+ New task</button></div>
     ${open.map(taskCard).join("") || `<div class="card"><p class="muted">${S.tasksTab === "mine" ? "Nothing assigned to you. 🎉" : "No open tasks here."}</p></div>`}
+    ${series.length ? `<h3 class="muted" style="margin:18px 0 0">🔁 Repeating</h3>${series.map(seriesCard).join("")}` : ""}
     ${done.length ? `<h3 class="muted" style="margin:18px 0 0">Done</h3>${done.slice(0, 20).map(taskCard).join("")}` : ""}`;
 }
 
 function taskCard(t) {
   const asg = asgOf(t), byMe = t.assigned_by === S.me, allDone = asg.length && asg.every((a) => a.status === "done");
   const rows = asg.map((a) => { const due = effDue(t, a), mine = a.member_id === S.me, m = member(a.member_id) || { color: "#999" };
-    const stat = a.status === "done" ? `<span class="pill going">done</span>` : a.status === "seen" ? `<span class="pill maybe">seen</span>` : `<span class="pill no">not seen yet</span>`;
+    const stat = a.status === "done" ? `<span class="pill going">${a.done_by && a.done_by !== a.member_id ? "done by " + esc(mname(a.done_by)) : "done"}</span>` : a.status === "seen" ? `<span class="pill maybe">seen</span>` : `<span class="pill no">not seen yet</span>`;
     let acts = "";
     if (mine && a.status === "assigned") acts += `<button class="sm primary" data-a="taskseen" data-id="${t.id}" data-m="${a.member_id}">👀 I've seen this</button>`;
     if ((mine || byMe) && a.status !== "done") acts += `<button class="sm" data-a="taskdone" data-id="${t.id}" data-m="${a.member_id}">✓ ${mine ? "Done" : "Mark done"}</button>`;
@@ -481,21 +498,41 @@ function taskCard(t) {
     const ask = mine && due && a.status !== "done" && a.ext_status !== "pending" ? `<details class="cover"><summary>Need more time?</summary><div class="stack" style="margin-top:8px"><input type="date" id="xd-${t.id}" min="${todayKey()}"><input id="xn-${t.id}" maxlength="200" placeholder="Why? (optional)"><button class="sm primary" data-a="extreq" data-id="${t.id}" data-m="${a.member_id}">Ask for new deadline</button></div></details>` : "";
     return `<div class="arow"><div class="row"><span class="pdot" style="background:${m.color}"></span><b>${esc(mname(a.member_id))}${mine ? " (you)" : ""}</b>${stat}<span class="muted ${isOverdue(due, a.status === "done") ? "overdue" : ""}">${dueText(due, a.status === "done")}</span></div>
       ${acts ? `<div class="row" style="margin-top:6px">${acts}</div>` : ""}${ext}${ask}</div>`; }).join("");
-  return `<div class="card task prio-${t.priority} ${allDone ? "past" : ""}" style="margin-top:10px"><div class="row spread" style="align-items:flex-start;flex-wrap:nowrap"><div><b>${esc(t.title)}</b>
-      <div class="muted">from ${esc(mname(t.assigned_by))} · ${PRIO[t.priority].label} priority${t.due_date ? " · " + dueText(t.due_date, allDone) : ""}</div></div><span class="pill ${PRIO[t.priority].cls}">${PRIO[t.priority].label}</span></div>
+  const ser = t.parent_id && data.tasks.find((x) => x.id === t.parent_id);
+  return `<div class="card task prio-${t.priority} ${allDone ? "past" : ""}" style="margin-top:10px"><div class="row spread" style="align-items:flex-start;flex-wrap:nowrap"><div><b>${t.parent_id ? "🔁 " : ""}${esc(t.title)}</b>
+      <div class="muted">from ${esc(mname(t.assigned_by))} · ${PRIO[t.priority].label} priority${t.due_date ? " · " + dueText(t.due_date, allDone) : ""}${ser ? " · repeats " + esc(daysText(ser.repeat_days)) : ""}</div>
+      ${t.shared && asg.length > 1 ? `<div class="muted">👥 Any one of you can do it. Done for everyone once someone taps Done.</div>` : ""}</div><span class="pill ${PRIO[t.priority].cls}">${PRIO[t.priority].label}</span></div>
     ${t.details ? `<p style="margin:6px 0">${esc(t.details).replace(/\n/g, "<br>")}</p>` : ""}${rows}
     ${byMe ? `<div class="row" style="margin-top:10px;justify-content:flex-end"><button class="sm" data-a="taskedit" data-id="${t.id}">Edit</button><button class="sm" data-a="taskdel" data-id="${t.id}">Delete</button></div>` : ""}</div>`;
 }
 
+function seriesCard(t) {
+  const asg = asgOf(t), byMe = t.assigned_by === S.me, ended = seriesEnded(t);
+  const state = ended ? `<span class="pill">ended</span>` : t.paused ? `<span class="pill maybe">paused</span>` : `<span class="pill going">active</span>`;
+  return `<div class="card task series ${t.paused || ended ? "past" : ""}" style="margin-top:10px"><div class="row spread" style="align-items:flex-start;flex-wrap:nowrap"><div><b>🔁 ${esc(t.title)}</b>
+      <div class="muted">${esc(seriesText(t))} · from ${esc(mname(t.assigned_by))}</div>
+      <div class="muted">${dots(asg.map((a) => a.member_id))} ${asg.map((a) => esc(mname(a.member_id))).join(", ")}${t.shared && asg.length > 1 ? " · any one of them can do it" : ""}</div></div>${state}</div>
+    ${t.details ? `<p style="margin:6px 0">${esc(t.details).replace(/\n/g, "<br>")}</p>` : ""}
+    ${byMe ? `<div class="row" style="margin-top:10px;justify-content:flex-end">${ended ? "" : `<button class="sm" data-a="seriespause" data-id="${t.id}">${t.paused ? "▶ Resume" : "⏸ Pause"}</button>`}<button class="sm" data-a="taskedit" data-id="${t.id}">Edit</button><button class="sm" data-a="seriesstop" data-id="${t.id}">Stop repeating</button></div>` : ""}</div>`;
+}
+
 function openTaskForm(t) {
-  S.modal = { type: "task", t: t ? JSON.parse(JSON.stringify(t)) : { id: uuid(), title: "", details: "", priority: "medium", due_date: "", assignees: [] }, isNew: !t };
-  const f = S.modal.t;
+  S.modal = { type: "task", t: t ? JSON.parse(JSON.stringify(t)) : { id: uuid(), title: "", details: "", priority: "medium", due_date: "", assignees: [], repeat_days: null, repeat_time: "16:00", repeat_until: "", shared: false }, isNew: !t };
+  const f = S.modal.t, series = isSeries(f), canRepeat = !t || series;
+  f.days = series ? [...f.repeat_days] : [new Date().getDay()];
   const d = showModal(`<form id="taskForm" class="stack"><div class="row spread"><h2>${t ? "Edit" : "New"} task</h2><button type="button" class="ghost sm" data-a="close">✕</button></div>
     <div><label>What needs doing?</label><input id="tf_title" required maxlength="120" value="${esc(f.title)}" placeholder="e.g. Clean the catio"></div>
     <div><label>Details (optional)</label><textarea id="tf_details" rows="3" maxlength="1000">${esc(f.details || "")}</textarea></div>
     ${t ? "" : `<div><label>Assign to</label><div class="chips" id="tf_who">${data.members.map((m) => `<span class="chip" data-a="tfwho" data-id="${m.id}"><span class="dot" style="background:${m.color}"></span>${esc(m.name)}</span>`).join("")}</div></div>`}
     <div><label>Priority</label><div class="chips" id="tf_prio">${["low", "medium", "high"].map((k) => `<span class="chip ${f.priority === k ? "on" : ""}" data-a="tfprio" data-id="${k}">${PRIO[k].label}</span>`).join("")}</div></div>
-    <div><label>Deadline (optional)</label><input type="date" id="tf_due" value="${esc(f.due_date || "")}"></div>
+    ${canRepeat ? `<label class="prefrow toggle"><input type="checkbox" id="tf_rep" ${series ? "checked" : ""}><span><b>🔁 Repeat this task</b><div class="muted">Everyone on it gets a reminder on the days you pick</div></span></label>
+    <div id="tf_repbox" class="stack repbox" ${series ? "" : "hidden"}>
+      <div><label>On these days</label><div class="chips" id="tf_days">${DOW.map((d, i) => `<span class="chip ${f.days.includes(i) ? "on" : ""}" data-a="tfday" data-id="${i}">${d}</span>`).join("")}</div>
+        <div class="row" style="margin-top:6px"><button type="button" class="sm" data-a="tfdays" data-v="all">Every day</button><button type="button" class="sm" data-a="tfdays" data-v="wk">Weekdays</button><button type="button" class="sm" data-a="tfdays" data-v="we">Weekends</button></div></div>
+      <div class="grid2"><div><label>Reminder time</label><input type="time" id="tf_time" value="${esc(String(f.repeat_time || "16:00").slice(0, 5))}"></div>
+        <div><label>Stop after (optional)</label><input type="date" id="tf_until" min="${todayKey()}" value="${esc(f.repeat_until || "")}"></div></div></div>` : ""}
+    <div id="tf_duebox" ${series ? "hidden" : ""}><label>Deadline (optional)</label><input type="date" id="tf_due" value="${esc(f.due_date || "")}"></div>
+    <label class="prefrow toggle"><input type="checkbox" id="tf_shared" ${f.shared ? "checked" : ""}><span><b>👥 One person is enough</b><div class="muted">When anyone taps Done, it's done for everyone (good for “bring in the mail”)</div></span></label>
     <div class="err" id="tf_err" role="alert"></div><div class="row" style="justify-content:flex-end"><button type="button" data-a="close">Cancel</button><button class="primary" type="submit">${t ? "Save" : "Add task"}</button></div></form>`);
   d.dataset.kind = "taskform";
 }
@@ -511,7 +548,10 @@ function scheduledFeeder(slot, day = startOfDay(new Date())) {
 function feedStatus(slot, grp, key) {
   const log = data.catFeedings.find((f) => f.fed_on === key && f.slot === slot && f.grp === grp);
   if (log) return { fed: true, by: log.fed_by, at: log.created_at, log };
-  const sch = scheduledFeeder(slot); if (sch && sch.done) return { fed: true, by: sch.done.member_id, viaChore: true };
+  // A scheduled feeding checked off on the calendar means everyone was fed, but only when nobody logged a group
+  // separately. (Before, logging the catio cats checked off the schedule, which then showed the outdoor cats as fed too.)
+  const anyLog = data.catFeedings.some((f) => f.fed_on === key && f.slot === slot);
+  const sch = scheduledFeeder(slot); if (sch && sch.done && !anyLog) return { fed: true, by: sch.done.member_id, viaChore: true };
   return { fed: false };
 }
 function catsTodayHtml() {
@@ -685,7 +725,7 @@ function openForm(ev, defaults = {}) {
   const html = `<form id="evForm" class="stack"><div class="row spread"><h2>${ev ? "Edit" : "Add"} event</h2><button type="button" class="ghost sm" data-a="close">✕</button></div>
     <div><label>Title</label><input id="f_title" required maxlength="120" value="${esc(f.title)}" placeholder="e.g. Liam works 4–10, Anna home from school"></div>
     <div class="grid2"><div><label>Type</label><select id="f_cat">${Object.entries(CATEGORIES).map(([k, c]) => `<option value="${k}" ${f.category === k ? "selected" : ""}>${c.icon} ${c.label}</option>`).join("")}</select></div>
-      <div><label>Repeats</label><select id="f_rec">${["none", "daily", "weekly", "monthly", "yearly"].map((r) => `<option ${f.recurrence === r ? "selected" : ""}>${r}</option>`).join("")}</select></div></div>
+      <div><label>Repeats</label><select id="f_rec">${[["none", "Doesn't repeat"], ["daily", "Every day"], ["weekly", "Every week"], ["monthly", "Every month"], ["yearly", "Every year"]].map(([r, l]) => `<option value="${r}" ${f.recurrence === r ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
     <div><label>Who is this for? (none = whole family)</label><div class="chips" id="f_who">${data.members.map((m) => `<span class="chip ${f.member_ids.includes(m.id) ? "on" : ""}" data-a="fwho" data-id="${m.id}">${esc(m.name)}</span>`).join("")}</div></div>
     <div id="f_rotbox" ${f.category === "chore" ? "" : "hidden"}><label>Rotation order (tap in order; repeats each time)</label><div class="chips" id="f_rot">${data.members.map((m) => `<span class="chip ${f.rotation.includes(m.id) ? "on" : ""}" data-a="frot" data-id="${m.id}">${f.rotation.includes(m.id) ? f.rotation.indexOf(m.id) + 1 + ". " : ""}${esc(m.name)}</span>`).join("")}</div></div>
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:1rem"><input type="checkbox" id="f_all" style="width:auto" ${f.all_day ? "checked" : ""}> All day</label>
@@ -726,8 +766,16 @@ document.addEventListener("click", async (ev) => {
     case "pushon": enablePush().catch((e) => toast("Couldn't turn on alerts: " + (e.message || e))); break;
     case "pushoff": disablePush(); break;
     case "catfeed": { const slot = el.dataset.slot, grp = el.dataset.grp, key = dayKey(new Date());
-      guarded(async () => { await api.logFeeding(key, slot, grp, S.me); const sch = scheduledFeeder(slot); if (sch && !sch.done) await api.setDone(sch.o.e.id, sch.o.key, S.me); await refresh(); toast("Thanks for feeding them!"); }); break; }
-    case "catunfeed": guarded(async () => { await api.unlogFeeding(el.dataset.id); await refresh(); }); break;
+      guarded(async () => { await api.logFeeding(key, slot, grp, S.me); await refresh();
+        // the scheduled feeding is only checked off once both the catio and the outdoor cats are fed
+        const sch = scheduledFeeder(slot), all = GROUPS.every(([g]) => data.catFeedings.some((f) => f.fed_on === key && f.slot === slot && f.grp === g));
+        if (sch && !sch.done && all) { await api.setDone(sch.o.e.id, sch.o.key, S.me); await refresh(); }
+        const other = GROUPS.find(([g]) => g !== grp);
+        toast(all ? "Thanks! Everyone's fed." : `Thanks! ${other[1].replace(/^\S+\s/, "")} still need feeding.`); }); break; }
+    case "catunfeed": { const log = data.catFeedings.find((f) => f.id === el.dataset.id);
+      guarded(async () => { await api.unlogFeeding(el.dataset.id);
+        const sch = log && scheduledFeeder(log.slot); if (sch && sch.done && log.fed_on === dayKey(new Date())) await api.setDone(sch.o.e.id, sch.o.key, null); // no longer fully fed
+        await refresh(); }); break; }
     case "catedit": openCatForm(data.cats.find((x) => x.id === el.dataset.id)); break;
     case "catadd": openCatForm(null); break;
     case "catdel": if (confirm("Remove this cat from the list?")) guarded(async () => { await api.deleteCat(el.dataset.id); closeModal(); await refresh(); }); break;
@@ -737,6 +785,11 @@ document.addEventListener("click", async (ev) => {
     case "taskdel": if (confirm("Delete this task for everyone?")) guarded(async () => { await api.deleteTask(el.dataset.id); await refresh(); toast("Task deleted"); }); break;
     case "tfwho": { const f = S.modal.t, id = el.dataset.id; f.assignees = f.assignees.includes(id) ? f.assignees.filter((x) => x !== id) : [...f.assignees, id]; el.classList.toggle("on");
       if (f.assignees.length) { document.getElementById("tf_who").classList.remove("need"); const er = document.getElementById("tf_err"); er.textContent = ""; er.className = "err"; } break; }
+    case "tfday": { const f = S.modal.t, i = Number(el.dataset.id); f.days = f.days.includes(i) ? f.days.filter((x) => x !== i) : [...f.days, i]; el.classList.toggle("on"); break; }
+    case "tfdays": { const f = S.modal.t; f.days = el.dataset.v === "all" ? [0, 1, 2, 3, 4, 5, 6] : el.dataset.v === "wk" ? [1, 2, 3, 4, 5] : [0, 6];
+      document.querySelectorAll("#tf_days .chip").forEach((c) => c.classList.toggle("on", f.days.includes(Number(c.dataset.id)))); break; }
+    case "seriespause": { const t = data.tasks.find((x) => x.id === el.dataset.id); guarded(async () => { await api.updateTask(t.id, { paused: !t.paused }); if (t.paused) await api.spawnRepeating(); await refresh(); toast(t.paused ? "Resumed. Reminders will go out again." : "Paused. No reminders until you resume it."); }); break; }
+    case "seriesstop": if (confirm("Stop repeating this task? Copies already sent stay on everyone's list.")) guarded(async () => { await api.deleteTask(el.dataset.id); await refresh(); toast("Stopped repeating"); }); break;
     case "tfprio": S.modal.t.priority = el.dataset.id; document.querySelectorAll("#tf_prio .chip").forEach((c) => c.classList.toggle("on", c.dataset.id === el.dataset.id)); break;
     case "taskseen": case "taskdone": case "taskreopen": { const st = a === "taskseen" ? "seen" : a === "taskdone" ? "done" : "seen";
       guarded(async () => { await api.setTaskStatus(el.dataset.id, el.dataset.m, st); await refresh(); toast(a === "taskseen" ? "Got it. They'll see you've seen it." : a === "taskdone" ? "Marked done. Nice!" : "Reopened"); }); break; }
@@ -888,11 +941,17 @@ document.addEventListener("submit", async (ev) => {
     if (isNew && !f.assignees.length) { // warn before saving: a task with nobody on it would be invisible to everyone
       err.className = "err warnbox"; err.textContent = "⚠ Nobody is assigned yet. Tap at least one name under “Assign to”, then add the task.";
       const w = document.getElementById("tf_who"); w.classList.add("need"); w.scrollIntoView({ block: "center", behavior: "smooth" }); return; }
+    const repEl = document.getElementById("tf_rep"), repeat = !!(repEl && repEl.checked), shared = document.getElementById("tf_shared").checked;
+    const days = [...new Set(f.days || [])].sort(), rtime = repeat ? document.getElementById("tf_time").value || "16:00" : null, until = repeat ? document.getElementById("tf_until").value || null : null;
+    if (repeat && !days.length) { err.className = "err warnbox"; err.textContent = "⚠ Pick at least one day for it to repeat on."; document.getElementById("tf_days").classList.add("need"); return; }
+    if (repeat && until && until < todayKey()) { err.className = "err warnbox"; err.textContent = "⚠ “Stop after” is in the past."; return; }
+    const rep = repeat ? { repeat_days: days, repeat_time: rtime, repeat_until: until } : {};
     submitOnce(form, async () => {
-      if (isNew) await api.createTask({ id: f.id, title, details: details || null, assigned_by: S.me, priority: f.priority, due_date: due }, f.assignees);
-      else await api.updateTask(f.id, { title, details: details || null, priority: f.priority, due_date: due });
+      if (isNew) await api.createTask({ id: f.id, title, details: details || null, assigned_by: S.me, priority: f.priority, due_date: repeat ? null : due, shared, ...rep }, f.assignees);
+      else await api.updateTask(f.id, { title, details: details || null, priority: f.priority, shared, ...(isSeries(f) ? rep : { due_date: due }) });
+      if (repeat) await api.spawnRepeating().catch(() => {}); // if today is one of the days and the time has passed, send today's right away
       await refresh();
-    }, { busy: isNew ? "Adding…" : "Saving…", done: isNew ? "Task added" : "Task saved", close: true }); return; }
+    }, { busy: isNew ? "Adding…" : "Saving…", done: repeat ? (isNew ? `Repeating task set: ${daysText(days)} at ${timeText(rtime)}` : "Repeating task saved") : isNew ? "Task added" : "Task saved", close: true }); return; }
   if (form.id === "catForm") {
     const id = S.modal.id, name = document.getElementById("ct_name").value.trim(), kind = document.getElementById("ct_kind").value, notes = document.getElementById("ct_notes").value.trim() || null; if (!name) return;
     submitOnce(form, async () => { await api.saveCat({ ...(id ? { id } : {}), name, kind, notes }); await refresh(); }, { done: id ? "Saved" : "Cat added", close: true }); return; }
@@ -935,6 +994,9 @@ document.addEventListener("submit", async (ev) => {
     submitOnce(form, async () => { await api.saveEvent(row); S.sel = startOfDay(s); S.cursor = startOfDay(s); await refresh(); }, { busy: isNew ? "Adding…" : "Saving…", done: isNew ? "Event added" : "Event saved", close: true });
   }
 });
+document.addEventListener("change", (ev) => {
+  if (ev.target.id === "tf_rep") { const on = ev.target.checked; document.getElementById("tf_repbox").hidden = !on; document.getElementById("tf_duebox").hidden = on; }
+});
 document.addEventListener("change", (ev) => { if (ev.target.id === "q_on") { const b = document.getElementById("q_box"); if (b) b.hidden = !ev.target.checked; } });
 
 /* ---------------- boot ---------------- */
@@ -944,6 +1006,7 @@ function markOpened(id) { // tapping a lock-screen alert counts as reading it, s
 }
 let unsub = null;
 async function boot2() {
+  if (api.spawnRepeating) await api.spawnRepeating().catch(() => {}); // backup for the server's own 10-minute schedule
   data = await api.load(); S.seenN = new Set(data.notifications.filter((n) => n.member_id === S.me && !n.read_at).map((n) => n.id));
   if (S.me && !member(S.me)) S.me = "";
   if (unsub) unsub();

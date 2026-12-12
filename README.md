@@ -28,6 +28,8 @@ Personal iCal subscription feeds (Google/Outlook/Apple), importing external cale
 - Calendar notifications (add / time change / cancel) come from the `event_notify` trigger; each person's
   settings (More → Notification settings) are stored in `notification_prefs` and enforced inside `public.notify`.
 - Day-before reminders: `public.send_due_reminders()` sends tomorrow's reminders between 5pm and 10pm Eastern and never
-  repeats one. It runs daily from the Vercel cron `/api/reminders`. For hourly runs (catches events added later in
-  the evening), enable pg_cron in Supabase (Database → Extensions) and run:
-  `select cron.schedule('family-hub-event-reminders', '5 * * * *', 'select public.send_due_reminders()');`
+  repeats one. pg_cron runs it hourly (`family-hub-event-reminders`); the daily Vercel cron `/api/reminders` is a backup.
+- Repeating tasks: a task with `repeat_days` is a series. `public.spawn_repeating_tasks()` (pg_cron, every 10 minutes:
+  `family-hub-repeating-tasks`) copies it into an ordinary task due that day at its reminder time, which sends each
+  assignee a "Today: …" notification. It is idempotent (unique `parent_id, due_date`); the app and the daily
+  `/api/keepalive` cron also call it as a backup. `shared` tasks are done for everyone once one person finishes them.
